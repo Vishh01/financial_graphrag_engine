@@ -1,0 +1,15 @@
+# Virtual Environment
+venv/
+.venv/
+
+# Environment Variables / Private Keys
+.env
+
+# Local Flat-File Databases (Storage)
+financial_rag_registry.db
+chroma_vector_db/
+kuzu_graph_db/
+
+# Python Cache
+__pycache__/
+*.pyc
