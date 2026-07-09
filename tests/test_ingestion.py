@@ -1,48 +1,63 @@
 # tests/test_ingestion.py
-import unittest
-import os
-from db.cache_manager import LocalCacheManager
-from db.chroma_store import LocalVectorStore
-from db.kuzu_graph import LocalGraphStore
-from core.ingestion import IngestionPipeline
+import pytest
+from unittest.mock import MagicMock
+from core.ingestion import Financial_Ingestion_Pipeline
 
-class TestIngestionPipeline(unittest.TestCase):
-    def setUp(self):
-        """Sets up a temporary testing sandbox environment before each test method runs."""
-        self.test_file = "unit_test_report.txt"
-        with open(self.test_file, "w") as f:
-            f.write("Unit test mock data string to evaluate pipeline tracking execution layers.")
+@pytest.fixture
+def mock_subsystems():
+    """Generates mocked instances of our database layers matching active signatures."""
+    cache = MagicMock()
+    v_db = MagicMock()
+    g_db = MagicMock()
+    return cache, v_db, g_db
 
-        # Initialize core storage modules
-        self.cache = LocalCacheManager()
-        self.v_store = LocalVectorStore()
-        self.g_store = LocalGraphStore()
-        
-        # Instantiate the pipeline
-        self.pipeline = IngestionPipeline(self.cache, self.v_store, self.g_store)
+def test_compute_hash_integrity(mock_subsystems, tmp_path):
+    """Validates that your SHA-256 digital fingerprinting is perfectly deterministic."""
+    cache, v_db, g_db = mock_subsystems
+    pipeline = Financial_Ingestion_Pipeline(cache, v_db, g_db)
+    
+    # Create a dummy file on disk to pass to the opening stream buffer
+    test_file = tmp_path / "sample_filing.txt"
+    test_file.write_text("Consistent operational filing data.")
+    
+    hash_1 = pipeline._compute_hash(str(test_file))
+    hash_2 = pipeline._compute_hash(str(test_file))
+    
+    assert len(hash_1) == 64  # Verifies valid SHA-256 string size
+    assert hash_1 == hash_2   # Must yield exact identical signatures
 
-    def tearDown(self):
-        """Cleans up the testing sandbox environment after each test method completes."""
-        if os.path.exists(self.test_file):
-            os.remove(self.test_file)
-
-    def test_idempotency_bypasses_duplicates(self):
-        """Asserts that processing the exact same file twice successfully invokes the bypass trigger."""
-        # Run 1: Fresh file ingestion (should compute normally)
-        file_hash = self.pipeline._compute_hash(self.test_file)
-        
-        # Ensure it is NOT tracked before we start
-        # If it was left behind by a previous manual crash, we clear it for testing integrity
-        cursor = self.cache.conn.cursor()
-        cursor.execute("DELETE FROM doc_registry WHERE file_hash = ?", (file_hash,))
-        self.cache.conn.commit()
-
-        # Execute first pass
-        self.pipeline.execute(self.test_file, clearance="L2", ticker="TSLA", year="2026")
-        self.assertTrue(self.cache.check_file_exists(file_hash))
-
-        # Run 2: Duplicate check. We force an assertion test to prove it registers true
-        self.assertTrue(self.cache.check_file_exists(file_hash))
-
-if __name__ == "__main__":
-    unittest.main()
+def test_execute_idempotency_bypass(mock_subsystems, tmp_path):
+    """Ensures that files matching registered hashes skip vector/graph processing entirely."""
+    cache, v_db, g_db = mock_subsystems
+    pipeline = Financial_Ingestion_Pipeline(cache, v_db, g_db)
+    
+    # Create an arbitrary testing file
+    test_file = tmp_path / "aplle_internal_q2_2026.pdf"
+    test_file.write_text("Dummy corporate content.")
+    
+    # Ground-Truth Alignment: Force cache manager to match the existing fingerprint signature
+    cache.get_record_by_fingerprint.return_value = {
+        "file_id": "existing-uuid-111",
+        "fingerprint": "mocked-sha256-string",
+        "ticker": "AAPL",
+        "clearance": "L2",
+        "is_active": 1
+    }
+    
+    # Trigger execution engine using your exact argument layout
+    result = pipeline.execute(
+        file_path=str(test_file),
+        clearance="L2",
+        ticker="AAPL",
+        year="2026",
+        quarter="Q2"
+    )
+    
+    # Assertions tracking your exact codebase calls
+    assert result["status"] == "skipped"
+    assert result["windows_created"] == 0
+    
+    # Verify that your core database writers were bypassed to ensure strict idempotency
+    v_db.add_chunk.assert_not_called()
+    g_db.add_financial_relationship.assert_not_called()
+    
